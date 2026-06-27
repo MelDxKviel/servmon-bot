@@ -1,0 +1,28 @@
+services:
+  servmon:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: servmon-bot:latest
+    container_name: servmon-bot
+    restart: unless-stopped
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN}
+      ADMIN_IDS: ${ADMIN_IDS}
+      ALERT_CHAT_ID: ${ALERT_CHAT_ID:-}
+      DOCKER_ENABLED: "true"
+      # Host metrics inside a container require these mounts + HOST_PROC/HOST_SYS.
+      HOST_PROC: /host/proc
+      HOST_SYS: /host/sys
+      # NOTE: with EXEC_ENABLED=true, /exec runs *inside this container*, not on
+      # the host. Leave it false unless you understand that distinction.
+      EXEC_ENABLED: "false"
+    volumes:
+      # Docker socket = full control of the host. Mount only if you need Docker
+      # features. Read-only is enough for list/stats/logs but start/stop/restart
+      # require write access — drop ":ro" if you want container actions.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+    # Enable for accurate host process listing in /top:
+    # pid: host

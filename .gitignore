@@ -1,0 +1,21 @@
+# Secrets / local config
+.env
+*.env
+!.env.example
+
+# Build artifacts
+/servmon
+/servmon-bot
+/dist/
+/bin/
+*.exe
+
+# Go
+*.test
+*.out
+coverage.*
+
+# Editor/OS
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,25 @@
+[Unit]
+Description=Telegram server monitor bot
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=servmon
+Group=servmon
+EnvironmentFile=/etc/servmon/servmon.env
+ExecStart=/usr/local/bin/servmon
+Restart=on-failure
+RestartSec=5
+
+# Hardening (relax as needed for /exec and sudo rules).
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
