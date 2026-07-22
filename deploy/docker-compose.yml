@@ -6,9 +6,14 @@ services:
     image: servmon-bot:latest
     container_name: servmon-bot
     restart: unless-stopped
+    env_file:
+      - ../.env
     environment:
       BOT_TOKEN: ${BOT_TOKEN}
       ADMIN_IDS: ${ADMIN_IDS}
+      ROLE: ${ROLE:-standalone}
+      # For ROLE=hub, mount hosts.json below and set this absolute path.
+      # HOSTS_FILE: /run/secrets/hosts.json
       ALERT_CHAT_ID: ${ALERT_CHAT_ID:-}
       DOCKER_ENABLED: "true"
       # Host metrics inside a container require these mounts + HOST_PROC/HOST_SYS.
@@ -17,6 +22,8 @@ services:
       # NOTE: with EXEC_ENABLED=true, /exec runs *inside this container*, not on
       # the host. Leave it false unless you understand that distinction.
       EXEC_ENABLED: "false"
+      HISTORY_DB: /data/servmon.db
+      SETTINGS_FILE: /data/settings.json
     volumes:
       # Docker socket = full control of the host. Mount only if you need Docker
       # features. Read-only is enough for list/stats/logs but start/stop/restart
@@ -24,5 +31,11 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
+      - servmon-data:/data
+      # Multi-host hub example (keep this file mode 0600 on the host):
+      # - ../hosts.json:/run/secrets/hosts.json:ro
     # Enable for accurate host process listing in /top:
     # pid: host
+
+volumes:
+  servmon-data:

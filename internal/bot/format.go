@@ -102,7 +102,11 @@ func RenderDashboard(s *system.Snapshot) string {
 
 	if len(s.Disks) > 0 {
 		b.WriteString("<b>💾 Disks</b>\n")
-		for _, d := range s.Disks {
+		for i, d := range s.Disks {
+			if i >= 12 {
+				fmt.Fprintf(&b, "<i>…and %d more mounts</i>\n", len(s.Disks)-i)
+				break
+			}
 			fmt.Fprintf(&b, "%s <code>%s</code> %s / %s\n%s\n",
 				indicator(d.Percent), esc(d.Mountpoint),
 				bytesHuman(d.Used), bytesHuman(d.Total), progressBar(d.Percent))
@@ -112,6 +116,19 @@ func RenderDashboard(s *system.Snapshot) string {
 
 	fmt.Fprintf(&b, "<b>📈 Load</b> %.2f / %.2f / %.2f\n",
 		s.Load.Load1, s.Load.Load5, s.Load.Load15)
+	if len(s.Temperatures) > 0 {
+		b.WriteString("<b>🌡 Temperature</b> ")
+		for i, sensor := range s.Temperatures {
+			if i >= 4 {
+				break
+			}
+			if i > 0 {
+				b.WriteString(" · ")
+			}
+			fmt.Fprintf(&b, "%s %.1f°C", esc(sensor.Key), sensor.Temp)
+		}
+		b.WriteString("\n")
+	}
 	fmt.Fprintf(&b, "<b>⏱ Uptime</b> %s\n", humanDuration(s.Host.Uptime))
 	fmt.Fprintf(&b, "<i>updated %s</i>", s.TakenAt.Format("15:04:05"))
 	return b.String()
@@ -127,6 +144,10 @@ func RenderCPU(s *system.Snapshot, perCore []float64) string {
 	if len(perCore) > 0 {
 		b.WriteString("\n<b>Per core</b>\n<pre>")
 		for i, p := range perCore {
+			if i >= 64 {
+				fmt.Fprintf(&b, "…and %d more cores\n", len(perCore)-i)
+				break
+			}
 			fmt.Fprintf(&b, "cpu%-2d %s\n", i, progressBar(p))
 		}
 		b.WriteString("</pre>")
@@ -159,7 +180,11 @@ func RenderDisk(disks []system.DiskInfo) string {
 	}
 	var b strings.Builder
 	b.WriteString("<b>💾 Disks</b>\n\n")
-	for _, d := range disks {
+	for i, d := range disks {
+		if i >= 24 {
+			fmt.Fprintf(&b, "<i>…and %d more mounts</i>\n", len(disks)-i)
+			break
+		}
 		fmt.Fprintf(&b, "%s <code>%s</code> <i>(%s)</i>\n", indicator(d.Percent), esc(d.Mountpoint), esc(d.Fstype))
 		fmt.Fprintf(&b, "%s\n%s used · %s free · %s total\n\n",
 			progressBar(d.Percent), bytesHuman(d.Used), bytesHuman(d.Free), bytesHuman(d.Total))
@@ -274,10 +299,23 @@ func RenderLogs(name, logs string, maxLen int) string {
 		logs = "(no output)"
 	}
 	header := fmt.Sprintf("<b>📜 %s</b>\n", esc(name))
-	budget := maxLen - len(header) - len("<pre></pre>")
+	budget := maxLen - len([]rune(header)) - len([]rune("<pre></pre>"))
 	runes := []rune(logs)
-	if len(runes) > budget && budget > 0 {
-		logs = "…" + string(runes[len(runes)-budget+1:])
+	escaped := esc(logs)
+	if len([]rune(escaped)) > budget && budget > 1 {
+		// Binary-search the longest original tail whose escaped form still fits;
+		// cutting the escaped string directly could split an HTML entity.
+		lo, hi := 0, len(runes)
+		for lo < hi {
+			mid := (lo + hi) / 2
+			candidate := "…" + string(runes[mid:])
+			if len([]rune(esc(candidate))) <= budget {
+				hi = mid
+			} else {
+				lo = mid + 1
+			}
+		}
+		logs = "…" + string(runes[lo:])
 	}
 	return header + "<pre>" + esc(logs) + "</pre>"
 }

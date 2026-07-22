@@ -9,6 +9,8 @@ User=servmon
 Group=servmon
 EnvironmentFile=/etc/servmon/servmon.env
 ExecStart=/usr/local/bin/servmon
+StateDirectory=servmon
+WorkingDirectory=/var/lib/servmon
 Restart=on-failure
 RestartSec=5
 

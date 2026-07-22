@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -11,6 +12,9 @@ import (
 // testShell finds a POSIX shell or skips the test (e.g. on bare Windows).
 func testShell(t *testing.T) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executor tests require a native POSIX host")
+	}
 	for _, s := range []string{"sh", "bash"} {
 		if p, err := exec.LookPath(s); err == nil {
 			return p
@@ -94,5 +98,15 @@ func TestRunAllowlist(t *testing.T) {
 	e2 := New(Config{Enabled: true, Shell: sh, Allowlist: []string{"echo"}, Timeout: 5 * time.Second})
 	if _, err := e2.Run(context.Background(), "echo ok"); err != nil {
 		t.Errorf("allowed command rejected: %v", err)
+	}
+}
+
+func TestLimitedBufferCapsMemory(t *testing.T) {
+	b := &limitedBuffer{limit: 4}
+	if n, err := b.Write([]byte("abcdefgh")); err != nil || n != 8 {
+		t.Fatalf("write = %d, %v", n, err)
+	}
+	if string(b.Bytes()) != "abcd" || !b.truncated {
+		t.Fatalf("buffer = %q, truncated=%v", b.Bytes(), b.truncated)
 	}
 }

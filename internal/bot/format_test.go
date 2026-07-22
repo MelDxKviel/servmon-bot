@@ -1,6 +1,10 @@
 package bot
 
-import "testing"
+import (
+	"html"
+	"strings"
+	"testing"
+)
 
 func TestProgressBar(t *testing.T) {
 	cases := map[float64]string{
@@ -45,11 +49,15 @@ func TestBytesHuman(t *testing.T) {
 	}
 }
 
-func TestClip(t *testing.T) {
-	if got := clip("hello", 10); got != "hello" {
-		t.Errorf("clip no-op = %q", got)
+func TestRenderLogsKeepsValidEntitiesWithinLimit(t *testing.T) {
+	got := RenderLogs("web", strings.Repeat("<&", 100), 80)
+	if len([]rune(got)) > 80 {
+		t.Fatalf("rendered length = %d", len([]rune(got)))
 	}
-	if got := clip("hello world", 5); got != "hell…" {
-		t.Errorf("clip = %q, want %q", got, "hell…")
+	if strings.Contains(html.UnescapeString(got), "&amp") {
+		t.Fatalf("split entity in %q", got)
+	}
+	if !strings.HasSuffix(got, "</pre>") {
+		t.Fatalf("unclosed pre in %q", got)
 	}
 }

@@ -3,6 +3,7 @@ package system
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -101,14 +102,15 @@ type ProcInfo struct {
 
 // Snapshot is a full point-in-time view of the host.
 type Snapshot struct {
-	CPUPercent float64
-	Cores      int
-	Mem        MemInfo
-	Swap       SwapInfo
-	Disks      []DiskInfo
-	Load       LoadInfo
-	Host       HostInfo
-	TakenAt    time.Time
+	CPUPercent   float64
+	Cores        int
+	Mem          MemInfo
+	Swap         SwapInfo
+	Disks        []DiskInfo
+	Load         LoadInfo
+	Host         HostInfo
+	Temperatures []TempInfo
+	TakenAt      time.Time
 }
 
 // netSample stores the previous net counters for speed calculation.
@@ -131,10 +133,12 @@ func New() *Collector {
 // Collect gathers a full snapshot used by /status and the alert engine.
 func (c *Collector) Collect(ctx context.Context) (*Snapshot, error) {
 	snap := &Snapshot{TakenAt: time.Now()}
+	var cpuOK, memOK, hostOK bool
 
 	// CPU: short blocking sample for overall load.
 	if pct, err := cpu.PercentWithContext(ctx, 500*time.Millisecond, false); err == nil && len(pct) > 0 {
 		snap.CPUPercent = pct[0]
+		cpuOK = true
 	}
 	if n, err := cpu.CountsWithContext(ctx, true); err == nil {
 		snap.Cores = n
@@ -142,6 +146,7 @@ func (c *Collector) Collect(ctx context.Context) (*Snapshot, error) {
 
 	if vm, err := mem.VirtualMemoryWithContext(ctx); err == nil {
 		snap.Mem = MemInfo{Total: vm.Total, Used: vm.Used, Available: vm.Available, Percent: vm.UsedPercent}
+		memOK = true
 	}
 	if sm, err := mem.SwapMemoryWithContext(ctx); err == nil {
 		snap.Swap = SwapInfo{Total: sm.Total, Used: sm.Used, Percent: sm.UsedPercent}
@@ -154,6 +159,7 @@ func (c *Collector) Collect(ctx context.Context) (*Snapshot, error) {
 	}
 
 	if h, err := host.InfoWithContext(ctx); err == nil {
+		hostOK = true
 		snap.Host = HostInfo{
 			Hostname:        h.Hostname,
 			OS:              h.OS,
@@ -165,6 +171,10 @@ func (c *Collector) Collect(ctx context.Context) (*Snapshot, error) {
 			BootTime:        time.Unix(int64(h.BootTime), 0),
 			Procs:           h.Procs,
 		}
+	}
+	snap.Temperatures = c.Temperatures(ctx)
+	if !cpuOK && !memOK && !hostOK {
+		return nil, fmt.Errorf("core host metrics are unavailable")
 	}
 
 	return snap, nil
@@ -238,8 +248,12 @@ func (c *Collector) Net(ctx context.Context) ([]NetInfo, error) {
 			if pc, ok := prev.counters[ct.Name]; ok {
 				dt := now.Sub(prev.at).Seconds()
 				if dt > 0 {
-					ni.SentPerSec = float64(ct.BytesSent-pc.BytesSent) / dt
-					ni.RecvPerSec = float64(ct.BytesRecv-pc.BytesRecv) / dt
+					if ct.BytesSent >= pc.BytesSent {
+						ni.SentPerSec = float64(ct.BytesSent-pc.BytesSent) / dt
+					}
+					if ct.BytesRecv >= pc.BytesRecv {
+						ni.RecvPerSec = float64(ct.BytesRecv-pc.BytesRecv) / dt
+					}
 				}
 			}
 		}

@@ -14,6 +14,14 @@
 *.test
 *.out
 coverage.*
+/.cache/
+
+# Runtime state
+*.db
+*.db-shm
+*.db-wal
+servmon-settings.json
+hosts.json
 
 # Editor/OS
 .DS_Store

@@ -1,0 +1,17 @@
+{
+  "hosts": [
+    {
+      "id": "web-1",
+      "name": "Web 1",
+      "url": "https://web-1.internal.example:9080",
+      "token": "replace-with-a-long-random-secret",
+      "ca_file": "/etc/servmon/internal-ca.pem"
+    },
+    {
+      "id": "db-1",
+      "name": "Database 1",
+      "url": "http://127.0.0.1:19081",
+      "token": "replace-with-another-random-secret"
+    }
+  ]
+}

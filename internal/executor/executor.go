@@ -2,7 +2,6 @@
 package executor
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os/exec"
@@ -18,21 +17,23 @@ var ErrNotAllowed = errors.New("command is not in the allowlist")
 
 // Config controls executor behaviour.
 type Config struct {
-	Enabled   bool
-	Shell     string
-	Timeout   time.Duration
-	Allowlist []string
-	MaxOutput int
+	Enabled       bool
+	Shell         string
+	Timeout       time.Duration
+	Allowlist     []string
+	MaxOutput     int
+	MaxFileOutput int
 }
 
 // Result is the outcome of running a command.
 type Result struct {
-	Output    string // combined stdout+stderr, possibly truncated for display
-	Full      []byte // full combined output (for sending as a file)
-	ExitCode  int
-	Duration  time.Duration
-	TimedOut  bool
-	Truncated bool
+	Output        string // combined stdout+stderr, possibly truncated for display
+	Full          []byte // combined output for a file, capped by MaxFileOutput
+	ExitCode      int
+	Duration      time.Duration
+	TimedOut      bool
+	Truncated     bool
+	FullTruncated bool
 }
 
 // Executor runs commands according to its Config.
@@ -50,6 +51,12 @@ func New(cfg Config) *Executor {
 	}
 	if cfg.MaxOutput <= 0 {
 		cfg.MaxOutput = 8000
+	}
+	if cfg.MaxFileOutput <= 0 {
+		cfg.MaxFileOutput = 10 << 20
+	}
+	if cfg.MaxFileOutput < cfg.MaxOutput {
+		cfg.MaxFileOutput = cfg.MaxOutput
 	}
 	return &Executor{cfg: cfg}
 }
@@ -97,10 +104,10 @@ func (e *Executor) Run(ctx context.Context, cmd string) (*Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
 	defer cancel()
 
-	var buf bytes.Buffer
+	buf := &limitedBuffer{limit: e.cfg.MaxFileOutput}
 	c := exec.CommandContext(ctx, e.cfg.Shell, "-c", cmd)
-	c.Stdout = &buf
-	c.Stderr = &buf
+	c.Stdout = buf
+	c.Stderr = buf
 
 	start := time.Now()
 	runErr := c.Run()
@@ -122,6 +129,7 @@ func (e *Executor) Run(ctx context.Context, cmd string) (*Result, error) {
 
 	full := buf.Bytes()
 	res.Full = full
+	res.FullTruncated = buf.truncated
 
 	out := string(full)
 	if len([]rune(out)) > e.cfg.MaxOutput {
@@ -133,3 +141,27 @@ func (e *Executor) Run(ctx context.Context, cmd string) (*Result, error) {
 
 	return res, nil
 }
+
+type limitedBuffer struct {
+	data      []byte
+	limit     int
+	truncated bool
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	written := len(p)
+	remaining := b.limit - len(b.data)
+	if remaining <= 0 {
+		b.truncated = true
+		return written, nil
+	}
+	if len(p) > remaining {
+		b.data = append(b.data, p[:remaining]...)
+		b.truncated = true
+	} else {
+		b.data = append(b.data, p...)
+	}
+	return written, nil
+}
+
+func (b *limitedBuffer) Bytes() []byte { return b.data }

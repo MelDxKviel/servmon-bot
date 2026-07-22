@@ -18,14 +18,15 @@ func (a *App) registerRoutes() {
 	a.bh.HandleMessage(h.Top, th.CommandEqual("top"))
 	a.bh.HandleMessage(h.Uptime, th.CommandEqual("uptime"))
 	a.bh.HandleMessage(h.Alerts, th.CommandEqual("alerts"))
-
-	if a.cfg.DockerEnabled {
-		a.bh.HandleMessage(h.Docker, th.CommandEqual("docker"))
-		a.bh.HandleMessage(h.Logs, th.CommandEqual("logs"))
-	}
-	if a.cfg.ExecEnabled {
-		a.bh.HandleMessage(h.Exec, th.CommandEqual("exec"))
-	}
+	a.bh.HandleMessage(h.Hosts, th.CommandEqual("hosts"))
+	a.bh.HandleMessage(h.Host, th.CommandEqual("host"))
+	a.bh.HandleMessage(h.Chart, th.CommandEqual("chart"))
+	a.bh.HandleMessage(h.Threshold, th.CommandEqual("threshold"))
+	a.bh.HandleMessage(h.Services, th.CommandEqual("services"))
+	a.bh.HandleMessage(h.Checks, th.CommandEqual("checks"))
+	a.bh.HandleMessage(h.Docker, th.CommandEqual("docker"))
+	a.bh.HandleMessage(h.Logs, th.CommandEqual("logs"))
+	a.bh.HandleMessage(h.Exec, th.CommandEqual("exec"))
 
 	// Unknown commands
 	a.bh.HandleMessage(h.Unknown, th.AnyCommand())
