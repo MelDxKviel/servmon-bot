@@ -1,0 +1,199 @@
+name: Deploy
+
+# Build a static Linux binary, copy it over SSH, run deploy/update.sh, restart systemd.
+# Required secrets: see README → Continuous deployment.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "PLAN.md"
+      - "LICENSE"
+      - ".gitignore"
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: Target GOARCH
+        type: choice
+        options: [amd64, arm64]
+        default: amd64
+      setup:
+        description: First-time install (user, dirs, unit). Keeps existing env.
+        type: boolean
+        default: false
+      unit:
+        description: systemd unit to restart
+        type: choice
+        options: [servmon, servmon-agent]
+        default: servmon
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Build & deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+      DEPLOY_ARCH: ${{ secrets.DEPLOY_ARCH }}
+      DEPLOY_UNIT: ${{ secrets.DEPLOY_UNIT }}
+      REMOTE_LIB: /usr/local/lib/servmon
+
+    steps:
+      - name: Resolve deploy parameters
+        id: params
+        env:
+          INPUT_ARCH: ${{ github.event.inputs.arch }}
+          INPUT_UNIT: ${{ github.event.inputs.unit }}
+        run: |
+          missing=0
+          if [ -z "${DEPLOY_HOST}" ]; then echo "missing secret: DEPLOY_HOST"; missing=1; fi
+          if [ -z "${DEPLOY_USER}" ]; then echo "missing secret: DEPLOY_USER"; missing=1; fi
+          if [ -z "${{ secrets.DEPLOY_SSH_KEY }}" ]; then echo "missing secret: DEPLOY_SSH_KEY"; missing=1; fi
+          if [ "$missing" -ne 0 ]; then
+            echo "::error::Configure repository secrets before deploying (see README → Continuous deployment)."
+            exit 1
+          fi
+
+          port="${DEPLOY_PORT:-22}"
+          arch="${INPUT_ARCH:-${DEPLOY_ARCH:-amd64}}"
+          unit="${INPUT_UNIT:-${DEPLOY_UNIT:-servmon}}"
+
+          case "$arch" in amd64|arm64) ;; *) echo "bad arch: $arch"; exit 1 ;; esac
+          case "$unit" in servmon|servmon-agent) ;; *) echo "bad unit: $unit"; exit 1 ;; esac
+
+          echo "port=$port" >> "$GITHUB_OUTPUT"
+          echo "arch=$arch" >> "$GITHUB_OUTPUT"
+          echo "unit=$unit" >> "$GITHUB_OUTPUT"
+          echo "target=${DEPLOY_USER}@${DEPLOY_HOST}:${port} arch=${arch} unit=${unit}"
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet & test
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build linux binary
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: ${{ steps.params.outputs.arch }}
+        run: |
+          VERSION="$(git describe --tags --always --dirty 2>/dev/null || echo "${GITHUB_SHA::7}")"
+          go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o servmon ./cmd/servmon
+          file servmon
+          ls -lh servmon
+
+      - name: Configure SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          SSH_PORT: ${{ steps.params.outputs.port }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+
+          if [ -n "${DEPLOY_KNOWN_HOSTS}" ]; then
+            printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::DEPLOY_KNOWN_HOSTS not set; using ssh-keyscan (trust on first use)."
+            ssh-keyscan -p "${SSH_PORT}" -H "${DEPLOY_HOST}" >> ~/.ssh/known_hosts
+          fi
+          chmod 644 ~/.ssh/known_hosts
+
+          cat > ~/.ssh/config <<EOF
+          Host servmon-deploy
+            HostName ${DEPLOY_HOST}
+            User ${DEPLOY_USER}
+            Port ${SSH_PORT}
+            IdentityFile ~/.ssh/id_deploy
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+            ServerAliveCountMax 10
+          EOF
+          chmod 600 ~/.ssh/config
+
+      - name: Upload binary and deploy helpers
+        run: |
+          scp -F ~/.ssh/config servmon deploy/update.sh deploy/install.sh servmon-deploy:/tmp/
+          ssh -F ~/.ssh/config servmon-deploy "\
+            set -euo pipefail; \
+            mv /tmp/servmon /tmp/servmon.new; \
+            sudo install -d -m 0755 ${REMOTE_LIB}; \
+            sudo install -m 0755 /tmp/update.sh ${REMOTE_LIB}/update.sh; \
+            sudo install -m 0755 /tmp/install.sh ${REMOTE_LIB}/install.sh; \
+            rm -f /tmp/update.sh /tmp/install.sh"
+
+      - name: First-time install (optional)
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.setup == 'true' }}
+        env:
+          UNIT: ${{ steps.params.outputs.unit }}
+        run: |
+          ssh -F ~/.ssh/config servmon-deploy "mkdir -p /tmp/servmon-bootstrap/deploy"
+          scp -F ~/.ssh/config \
+            .env.example \
+            deploy/servmon.service \
+            deploy/servmon-agent.service \
+            servmon-deploy:/tmp/servmon-bootstrap/
+          scp -F ~/.ssh/config \
+            deploy/servmon.service \
+            deploy/servmon-agent.service \
+            servmon-deploy:/tmp/servmon-bootstrap/deploy/
+          ssh -F ~/.ssh/config servmon-deploy "\
+            set -euo pipefail; \
+            role=standalone; \
+            if [ \"${UNIT}\" = 'servmon-agent' ]; then role=agent; fi; \
+            sudo mkdir -p /tmp/servmon-src/deploy; \
+            sudo cp /tmp/servmon-bootstrap/.env.example /tmp/servmon-src/.env.example; \
+            sudo cp /tmp/servmon-bootstrap/deploy/* /tmp/servmon-src/deploy/; \
+            sudo cp ${REMOTE_LIB}/install.sh /tmp/servmon-src/deploy/install.sh; \
+            sudo /tmp/servmon-src/deploy/install.sh --binary /tmp/servmon.new --role \"\$role\"; \
+            rm -rf /tmp/servmon-bootstrap /tmp/servmon-src"
+
+      - name: Install binary and restart service
+        if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.setup == 'true') }}
+        env:
+          UNIT: ${{ steps.params.outputs.unit }}
+        run: |
+          ssh -F ~/.ssh/config servmon-deploy "\
+            set -euo pipefail; \
+            sudo ${REMOTE_LIB}/update.sh --unit ${UNIT} /tmp/servmon.new"
+
+      - name: Health check
+        if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.setup == 'true') }}
+        env:
+          UNIT: ${{ steps.params.outputs.unit }}
+        run: |
+          ssh -F ~/.ssh/config servmon-deploy "\
+            set -euo pipefail; \
+            sudo systemctl is-active ${UNIT}; \
+            sudo journalctl -u ${UNIT} -n 40 --no-pager"
+
+      - name: Bootstrap finished
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.setup == 'true' }}
+        env:
+          UNIT: ${{ steps.params.outputs.unit }}
+        run: |
+          echo "First-time files installed on the server."
+          echo "1. SSH in and edit /etc/servmon/servmon.env (or agent.env)"
+          echo "2. sudo systemctl start ${UNIT}"
+          echo "3. journalctl -u ${UNIT} -f"
+          echo "Later pushes to main will only run update.sh (no re-bootstrap)."

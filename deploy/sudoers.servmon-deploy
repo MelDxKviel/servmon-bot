@@ -1,0 +1,12 @@
+# Passwordless commands for CI/CD deploy user.
+# Install on the server (as root), then replace `deploy` with your SSH user:
+#
+#   sed 's/^deploy /YOUR_USER /' deploy/sudoers.servmon-deploy \
+#     | install -m 0440 /dev/stdin /etc/sudoers.d/servmon-deploy
+#   visudo -cf /etc/sudoers.d/servmon-deploy
+#
+# The deploy user should authenticate with an SSH key only (PasswordAuthentication no).
+
+Cmnd_Alias SERVMON_DEPLOY = /usr/local/lib/servmon/update.sh, /usr/local/lib/servmon/install.sh, /bin/systemctl, /usr/bin/systemctl, /usr/bin/journalctl, /bin/journalctl
+
+deploy ALL=(root) NOPASSWD: SERVMON_DEPLOY

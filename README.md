@@ -148,18 +148,113 @@ Usually a reverse proxy terminates public TLS and forwards to `WEBHOOK_LISTEN`. 
 
 ### systemd (recommended)
 
+Manual one-liner bootstrap (from a built binary in the repo tree):
+
+```sh
+make build   # or: make cross  → dist/servmon-linux-amd64
+sudo ./deploy/install.sh --binary ./servmon --role standalone
+sudoedit /etc/servmon/servmon.env   # BOT_TOKEN, ADMIN_IDS, …
+sudo systemctl start servmon
+journalctl -u servmon -f
+```
+
+Equivalent steps without the script:
+
 ```sh
 make build
 sudo install -m 0755 servmon /usr/local/bin/servmon
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin servmon
 sudo install -d -o servmon -g servmon -m 0750 /etc/servmon /var/lib/servmon
-sudo install -m 0600 .env.example /etc/servmon/servmon.env  # then edit
+sudo install -m 0640 .env.example /etc/servmon/servmon.env  # then edit
 sudo install -m 0644 deploy/servmon.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now servmon
 ```
 
-Use `deploy/servmon-agent.service` for an agent. The default units run unprivileged and with hardening. Writing history/settings under `/var/lib/servmon` requires that directory to belong to the `servmon` user.
+Use `deploy/install.sh --role agent` (or `deploy/servmon-agent.service`) for an agent. The default units run unprivileged and with hardening. Writing history/settings under `/var/lib/servmon` requires that directory to belong to the `servmon` user. If Docker features are needed, add `servmon` to the `docker` group.
+
+Upgrades (local or after `scp`):
+
+```sh
+sudo ./deploy/update.sh /path/to/servmon          # restarts servmon
+sudo ./deploy/update.sh --unit servmon-agent …    # agent unit
+```
+
+### Continuous deployment (GitHub Actions → SSH → systemd)
+
+On every push to `main` (and via **Actions → Deploy → Run workflow**), CI:
+
+1. runs `go vet` / `go test`;
+2. cross-builds a static Linux binary;
+3. copies it to the server over SSH;
+4. runs `sudo /usr/local/lib/servmon/update.sh` (atomic replace + restart + rollback on failure).
+
+#### 1. Server once
+
+Create a deploy user with SSH key auth (example user name `deploy`):
+
+```sh
+sudo adduser --disabled-password --gecos '' deploy
+sudo mkdir -p /home/deploy/.ssh
+sudo nano /home/deploy/.ssh/authorized_keys   # paste the public key
+sudo chown -R deploy:deploy /home/deploy/.ssh
+sudo chmod 700 /home/deploy/.ssh
+sudo chmod 600 /home/deploy/.ssh/authorized_keys
+```
+
+Allow passwordless deploy commands (edit the user name if needed):
+
+```sh
+# from the repo on the server, or curl the raw file
+sudo sed 's/^deploy /deploy /' deploy/sudoers.servmon-deploy \
+  | sudo tee /etc/sudoers.d/servmon-deploy >/dev/null
+sudo chmod 440 /etc/sudoers.d/servmon-deploy
+sudo visudo -cf /etc/sudoers.d/servmon-deploy
+```
+
+First install (binary + unit + env template). Either copy a release binary to the host and run:
+
+```sh
+sudo ./deploy/install.sh --binary ./servmon-linux-amd64 --role standalone
+sudoedit /etc/servmon/servmon.env    # set BOT_TOKEN and ADMIN_IDS
+sudo systemctl start servmon
+```
+
+…or, after secrets below are set, run **Actions → Deploy → setup=true** once, then fill `/etc/servmon/servmon.env` and `systemctl start servmon`.
+
+#### 2. GitHub repository secrets
+
+**Settings → Secrets and variables → Actions** on [MelDxKviel/servmon-bot](https://github.com/MelDxKviel/servmon-bot):
+
+| Secret | Required | Description |
+|---|---|---|
+| `DEPLOY_HOST` | yes | Server hostname or IP |
+| `DEPLOY_USER` | yes | SSH user (e.g. `deploy`) |
+| `DEPLOY_SSH_KEY` | yes | Private key (PEM/OpenSSH) matching `authorized_keys` |
+| `DEPLOY_PORT` | no | SSH port (default `22`) |
+| `DEPLOY_ARCH` | no | `amd64` (default) or `arm64` |
+| `DEPLOY_UNIT` | no | `servmon` (default) or `servmon-agent` |
+| `DEPLOY_KNOWN_HOSTS` | recommended | Output of `ssh-keyscan -p PORT -H HOST` |
+
+Do **not** put `BOT_TOKEN` in GitHub secrets for this flow — it lives only in `/etc/servmon/servmon.env` on the server.
+
+Generate a deploy key pair on your laptop if needed:
+
+```sh
+ssh-keygen -t ed25519 -C servmon-deploy -f servmon-deploy -N ""
+# public → server authorized_keys
+# private → GitHub secret DEPLOY_SSH_KEY (full file contents)
+ssh-keyscan -p 22 -H YOUR_HOST
+# paste → DEPLOY_KNOWN_HOSTS
+```
+
+#### 3. Day-to-day
+
+```text
+git push origin main   →  CI test + build + SSH update + systemctl restart
+```
+
+Manual run: **Actions → Deploy → Run workflow** (pick arch / unit / first-time setup).
 
 ### Docker
 
@@ -168,7 +263,7 @@ cp .env.example .env
 docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
-Host metrics use read-only `/proc` and `/sys` mounts. `/exec` in Docker runs inside the container. Docker actions require a writable Docker socket.
+Host metrics use read-only `/proc` and `/sys` mounts. `/exec` in Docker runs inside the container. Docker actions require a writable Docker socket. Tag releases also publish multi-arch images to `ghcr.io/<owner>/servmon-bot` (see `.github/workflows/release.yml`).
 
 ## Security
 
