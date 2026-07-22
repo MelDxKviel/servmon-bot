@@ -61,7 +61,7 @@ type Config struct {
 	// Docker
 	DockerEnabled    bool   `env:"DOCKER_ENABLED" envDefault:"true"`
 	DockerSocket     string `env:"DOCKER_SOCKET" envDefault:"/var/run/docker.sock"`
-	DockerAPIVersion string `env:"DOCKER_API_VERSION" envDefault:"v1.43"`
+	DockerAPIVersion string `env:"DOCKER_API_VERSION" envDefault:"v1.44"`
 	DockerPageSize   int    `env:"DOCKER_PAGE_SIZE" envDefault:"6"`
 
 	// systemd service monitoring and optional control.
